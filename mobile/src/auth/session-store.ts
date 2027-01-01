@@ -15,21 +15,48 @@ function isTokens(value: unknown): value is StoredTokens {
   const candidate = value as Partial<StoredTokens>;
   return (
     typeof candidate.accessToken === 'string' &&
-    typeof candidate.refreshToken === 'string'
+    candidate.accessToken.length > 0 &&
+    typeof candidate.refreshToken === 'string' &&
+    candidate.refreshToken.length > 0
   );
 }
 
-/** Devuelve `null` si no hay sesión guardada, si el contenido está corrupto o si SecureStore falla. */
-export async function readTokens(): Promise<StoredTokens | null> {
+/** Borra la entrada corrupta tolerando errores de SecureStore. */
+async function deleteCorruptSession(): Promise<void> {
   try {
-    const raw = await SecureStore.getItemAsync(STORAGE_KEY);
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!isTokens(parsed)) return null;
-    return { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken };
+    await SecureStore.deleteItemAsync(STORAGE_KEY);
+  } catch {
+    // No hay nada más que limpiar.
+  }
+}
+
+/**
+ * Devuelve `null` si no hay sesión guardada, si SecureStore falla o si el
+ * contenido está corrupto (en cuyo caso elimina la entrada inválida).
+ */
+export async function readTokens(): Promise<StoredTokens | null> {
+  let raw: string | null = null;
+  try {
+    raw = await SecureStore.getItemAsync(STORAGE_KEY);
   } catch {
     return null;
   }
+  if (raw === null) return null;
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    await deleteCorruptSession();
+    return null;
+  }
+
+  if (!isTokens(parsed)) {
+    await deleteCorruptSession();
+    return null;
+  }
+
+  return { accessToken: parsed.accessToken, refreshToken: parsed.refreshToken };
 }
 
 /** Guarda solo el par de tokens, sin datos adicionales de la sesión. */

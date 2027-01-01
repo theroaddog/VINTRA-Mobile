@@ -72,36 +72,93 @@ describe('session-store', () => {
       refreshToken: 'refresh-1',
     });
     expect(getItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+    expect(deleteItemAsyncMock).not.toHaveBeenCalled();
   });
 
-  it('returns null when no session is stored', async () => {
+  it('returns null when no session is stored without deleting anything', async () => {
     await expect(readTokens()).resolves.toBeNull();
+    expect(deleteItemAsyncMock).not.toHaveBeenCalled();
   });
 
-  it('returns null when the stored content is not valid JSON', async () => {
+  it('deletes the stored entry and returns null when the content is not valid JSON', async () => {
     memoryStore.set(STORAGE_KEY, '{not-json');
 
     await expect(readTokens()).resolves.toBeNull();
+
+    expect(deleteItemAsyncMock).toHaveBeenCalledTimes(1);
+    expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+    expect(memoryStore.has(STORAGE_KEY)).toBe(false);
   });
 
-  it('returns null when the stored JSON is not a token pair', async () => {
-    memoryStore.set(STORAGE_KEY, JSON.stringify({ accessToken: 'access-1' }));
+  it('deletes the stored entry and returns null when the JSON is not a token pair', async () => {
+    const invalidPayloads = [
+      JSON.stringify({ accessToken: 'access-1' }),
+      JSON.stringify({ accessToken: 1, refreshToken: true }),
+      JSON.stringify('access-1'),
+      JSON.stringify(null),
+      JSON.stringify(['access-1', 'refresh-1']),
+    ];
+
+    for (const payload of invalidPayloads) {
+      deleteItemAsyncMock.mockClear();
+      memoryStore.set(STORAGE_KEY, payload);
+
+      await expect(readTokens()).resolves.toBeNull();
+
+      expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+      expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    }
+  });
+
+  it('deletes the stored entry and returns null when tokens are empty strings', async () => {
+    const emptyTokenPayloads = [
+      JSON.stringify({ accessToken: '', refreshToken: 'refresh-1' }),
+      JSON.stringify({ accessToken: 'access-1', refreshToken: '' }),
+      JSON.stringify({ accessToken: '', refreshToken: '' }),
+    ];
+
+    for (const payload of emptyTokenPayloads) {
+      deleteItemAsyncMock.mockClear();
+      memoryStore.set(STORAGE_KEY, payload);
+
+      await expect(readTokens()).resolves.toBeNull();
+
+      expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+      expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    }
+  });
+
+  it('still returns null when deleting the corrupt session fails', async () => {
+    memoryStore.set(STORAGE_KEY, '{not-json');
+    deleteItemAsyncMock.mockRejectedValueOnce(
+      new Error('Keychain unavailable'),
+    );
+
     await expect(readTokens()).resolves.toBeNull();
 
+    expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+  });
+
+  it('still returns null when deleting an invalid token pair fails', async () => {
     memoryStore.set(
       STORAGE_KEY,
-      JSON.stringify({ accessToken: 1, refreshToken: true }),
+      JSON.stringify({ accessToken: 'access-1' }),
     );
+    deleteItemAsyncMock.mockRejectedValueOnce(
+      new Error('Keychain unavailable'),
+    );
+
     await expect(readTokens()).resolves.toBeNull();
 
-    memoryStore.set(STORAGE_KEY, JSON.stringify('access-1'));
-    await expect(readTokens()).resolves.toBeNull();
+    expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
   });
 
-  it('returns null when SecureStore fails to read', async () => {
+  it('returns null without deleting when SecureStore fails to read', async () => {
     getItemAsyncMock.mockRejectedValueOnce(new Error('Keychain unavailable'));
 
     await expect(readTokens()).resolves.toBeNull();
+
+    expect(deleteItemAsyncMock).not.toHaveBeenCalled();
   });
 
   it('deletes the stored session with the session key', async () => {

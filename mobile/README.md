@@ -55,6 +55,7 @@ cp .env.example .env
 
 ```dotenv
 EXPO_PUBLIC_API_URL=http://192.168.1.10:3002
+EXPO_PUBLIC_USE_MOCKS=false
 ```
 
 En un dispositivo físico no uses `localhost`. Después de cambiar el `.env`,
@@ -64,12 +65,38 @@ La app guarda los tokens de sesión con `expo-secure-store`. Si la sesión vence
 y no se puede renovar, la app limpia los tokens y redirige a la pantalla de
 inicio de sesión.
 
+## Navegación y pantallas
+
+Tras iniciar sesión, la app abre la navegación principal por pestañas:
+
+- **Inicio**: presentación de VINTRA y contexto de Buenaventura.
+- **Rutas**: horarios activos de recolección (`GET /api/v1/schedules?isActive=true`).
+- **Reportes**: sección informativa; el registro de reportes ciudadanos está
+  en construcción.
+- **Perfil**: datos del usuario (`GET /api/v1/auth/me` cuando no hay caché en
+  memoria) y cierre de sesión (`POST /api/v1/auth/logout`).
+
+La interfaz usa el Design System de `mobile/src/theme`, con verde primario
+`#2f7d3b`.
+
+### Datos de ejemplo sin backend
+
+Para desarrollar sin el backend disponible, define
+`EXPO_PUBLIC_USE_MOCKS=true` en `mobile/.env`. La pestaña Rutas mostrará
+horarios simulados en lugar de consultar la API. Recuerda reiniciar
+`npx expo start` después de cambiar el `.env`.
+
 ## Calidad de código
 
 ```bash
 npm run lint
 npm run typecheck
+npm test
 npm run format:check
 ```
 
 > Nota: ejecuta `npm install` antes de usar estos comandos por primera vez.
+
+> Nota: `mobile/package.json` fija `testTimeout` a 60000 ms en Jest porque en
+> equipos lentos el valor por defecto de 5 s se agota al cargar las dependencias
+> de test.

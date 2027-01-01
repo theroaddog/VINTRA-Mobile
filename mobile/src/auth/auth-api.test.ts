@@ -8,7 +8,8 @@ import {
 import * as SecureStore from 'expo-secure-store';
 import { ApiError, apiClient, onSessionExpired } from '../api/client';
 import type { AuthSession, AuthUser } from '../api/types';
-import { login, logout } from './auth-api';
+import { getCurrentUser, login, logout } from './auth-api';
+import { getCachedUser, setCachedUser } from './session-user';
 
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn(),
@@ -202,10 +203,12 @@ beforeEach(() => {
   deleteItemAsyncMock.mockImplementation(async (key) => {
     memoryStore.delete(key);
   });
+  setCachedUser(null);
   onSessionExpired(null);
 });
 
 afterEach(() => {
+  setCachedUser(null);
   onSessionExpired(null);
   apiClient.defaults.adapter = originalAdapter;
   if (previousApiUrl === undefined) {
@@ -257,6 +260,28 @@ describe('login', () => {
       'refreshToken',
     ]);
     expect(memoryStore.get(STORAGE_KEY)).not.toContain('secreta');
+    expect(getCachedUser()).toEqual(user);
+  });
+
+  it('caches the user returned by login in the in-memory session', async () => {
+    const user: AuthUser = {
+      id: 'u-cache',
+      firstName: 'Luisa',
+      lastName: 'Perea',
+      roles: ['DRIVER'],
+    };
+    installMockAdapter(() => ({
+      status: 200,
+      data: {
+        accessToken: 'access-cache',
+        refreshToken: 'refresh-cache',
+        user,
+      },
+    }));
+
+    await login('luisa@example.org', 'Clave-1!');
+
+    expect(getCachedUser()).toEqual(user);
   });
 
   it('does not send the stored access token when logging in with an existing session', async () => {
@@ -302,12 +327,84 @@ describe('login', () => {
     ).toBe(false);
     expect(setItemAsyncMock).not.toHaveBeenCalled();
     expect(memoryStore.size).toBe(0);
+    expect(getCachedUser()).toBeNull();
+  });
+});
+
+describe('getCurrentUser', () => {
+  const user: AuthUser = {
+    id: 'u-me',
+    firstName: 'Wainer',
+    lastName: 'Arroyo',
+    roles: ['OP'],
+  };
+
+  it('gets /auth/me with the stored access token, returns the user and caches it', async () => {
+    seedTokens('access-1', 'refresh-1');
+    const requests = installMockAdapter(() => ({
+      status: 200,
+      data: user,
+    }));
+
+    const result = await getCurrentUser();
+
+    expect(result).toEqual(user);
+    expect(getCachedUser()).toEqual(user);
+    expect(requests).toHaveLength(1);
+    expect(requestAt(requests, 0)).toMatchObject({
+      method: 'GET',
+      url: '/api/v1/auth/me',
+      baseURL: BASE_URL,
+      fullUrl: `${BASE_URL}/api/v1/auth/me`,
+      authorization: 'Bearer access-1',
+    });
+  });
+
+  it('replaces the cached user with the fresh response from /auth/me', async () => {
+    seedTokens('access-2', 'refresh-2');
+    const staleUser: AuthUser = {
+      id: 'u-me',
+      firstName: 'Nombre',
+      lastName: 'Anterior',
+      roles: ['DRIVER'],
+    };
+    setCachedUser(staleUser);
+    installMockAdapter(() => ({ status: 200, data: user }));
+
+    const result = await getCurrentUser();
+
+    expect(result).toEqual(user);
+    expect(getCachedUser()).toEqual(user);
+  });
+
+  it('does not cache a user when /auth/me fails', async () => {
+    seedTokens('access-1', 'refresh-1');
+    installMockAdapter(() => ({
+      status: 403,
+      data: apiErrorEnvelope(403, 'FORBIDDEN', 'r-me'),
+    }));
+
+    const error = await captureError(getCurrentUser());
+
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(403);
+    expect(apiError.code).toBe('FORBIDDEN');
+    expect(getCachedUser()).toBeNull();
   });
 });
 
 describe('logout', () => {
-  it('posts to the logout endpoint with the stored access token and clears the tokens', async () => {
+  const cachedUser: AuthUser = {
+    id: 'u-logout',
+    firstName: 'Wainer',
+    lastName: 'Arroyo',
+    roles: ['OP'],
+  };
+
+  it('posts to the logout endpoint with the stored access token and clears the tokens and cached user', async () => {
     seedTokens('access-1', 'refresh-1');
+    setCachedUser(cachedUser);
     const requests = installMockAdapter(() => ({
       status: 204,
       data: undefined,
@@ -327,10 +424,12 @@ describe('logout', () => {
     expect(request.body).toBeUndefined();
     expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
     expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    expect(getCachedUser()).toBeNull();
   });
 
-  it('clears the local tokens and propagates the error when the server rejects logout', async () => {
+  it('clears the local tokens and cached user and propagates the error when the server rejects logout', async () => {
     seedTokens('access-1', 'refresh-1');
+    setCachedUser(cachedUser);
     installMockAdapter(() => ({
       status: 500,
       data: apiErrorEnvelope(500, 'INTERNAL_ERROR', 'r-500'),
@@ -344,10 +443,12 @@ describe('logout', () => {
     expect(apiError.code).toBe('INTERNAL_ERROR');
     expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
     expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    expect(getCachedUser()).toBeNull();
   });
 
-  it('clears the local tokens and propagates the error when logout fails with a network error', async () => {
+  it('clears the local tokens and cached user and propagates the error when logout fails with a network error', async () => {
     seedTokens('access-1', 'refresh-1');
+    setCachedUser(cachedUser);
     installMockAdapter(() => ({
       networkError: new Error('Network Error'),
     }));
@@ -360,5 +461,36 @@ describe('logout', () => {
     expect(apiError.code).toBe('NETWORK_ERROR');
     expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
     expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    expect(getCachedUser()).toBeNull();
+  });
+
+  it('does not call /auth/refresh on 401, clears tokens and cache and propagates AUTHENTICATION_REQUIRED', async () => {
+    seedTokens('expired-access', 'refresh-1');
+    setCachedUser(cachedUser);
+    const requests = installMockAdapter(() => ({
+      status: 401,
+      data: apiErrorEnvelope(401, 'AUTHENTICATION_REQUIRED', 'r-logout'),
+    }));
+
+    const error = await captureError(logout());
+
+    expect(error).toBeInstanceOf(ApiError);
+    const apiError = error as ApiError;
+    expect(apiError.status).toBe(401);
+    expect(apiError.code).toBe('AUTHENTICATION_REQUIRED');
+    expect(apiError.requestId).toBe('r-logout');
+    expect(requests).toHaveLength(1);
+    expect(requestAt(requests, 0)).toMatchObject({
+      method: 'POST',
+      url: '/api/v1/auth/logout',
+      fullUrl: `${BASE_URL}/api/v1/auth/logout`,
+      authorization: 'Bearer expired-access',
+    });
+    expect(
+      requests.some((request) => request.url.includes('/auth/refresh')),
+    ).toBe(false);
+    expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+    expect(memoryStore.has(STORAGE_KEY)).toBe(false);
+    expect(getCachedUser()).toBeNull();
   });
 });

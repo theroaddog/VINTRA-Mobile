@@ -3,12 +3,13 @@ import axios, {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import { clearTokens, readTokens, saveTokens } from '../auth/session-store';
+import { setCachedUser } from '../auth/session-user';
 import type { ApiErrorDetail, RefreshRequest, TokenPair } from './types';
 
 declare module 'axios' {
   export interface AxiosRequestConfig<D = any> {
     /** `false` para rutas públicas como el login: no envía ni renueva tokens. */
-    auth?: boolean;
+    vintraAuth?: boolean;
     /** `false` para no intentar renovar la sesión si responde 401. */
     retryOnUnauthorized?: boolean;
     _retry?: boolean;
@@ -111,6 +112,7 @@ async function expireSession(): Promise<void> {
   if (sessionExpiredNotified) return;
   sessionExpiredNotified = true;
   await clearTokens();
+  setCachedUser(null);
   sessionExpiredHandler?.();
 }
 
@@ -133,7 +135,7 @@ function authorizationHeader(
 
 apiClient.interceptors.request.use(async (config) => {
   config.baseURL = apiBaseUrl();
-  if (config.auth !== false) {
+  if (config.vintraAuth !== false) {
     const tokens = await readTokens();
     if (tokens) {
       // Hay una sesión válida de nuevo; una expiración posterior debe avisar.
@@ -211,7 +213,7 @@ apiClient.interceptors.response.use(
     if (
       error.response.status !== 401 ||
       !config ||
-      config.auth === false ||
+      config.vintraAuth === false ||
       config.retryOnUnauthorized === false
     ) {
       throw apiError;
@@ -250,7 +252,7 @@ export async function apiRequest<T>(
     url: `${API_PREFIX}${path}`,
     method: options.method ?? 'GET',
     data: options.body,
-    auth: options.auth,
+    vintraAuth: options.auth,
     retryOnUnauthorized: options.retryOnUnauthorized,
   });
   return response.data;

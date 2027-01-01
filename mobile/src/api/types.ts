@@ -32,6 +32,25 @@ export type AuthSession = TokenPair & {
   user: AuthUser;
 };
 
+export type ScheduleDay = {
+  dayOfWeek: number;
+  microrouteScheduleId: string;
+};
+
+export type Schedule = {
+  id: string;
+  name: string | null;
+  microrouteId: string;
+  microrouteName?: string;
+  startTime: string;
+  endTime: string;
+  daysOfWeek: number[];
+  days: ScheduleDay[];
+  /** Alias deprecado de `days`; OpenAPI v1 lo mantiene requerido. */
+  dayAssociations: ScheduleDay[];
+  isActive: boolean;
+};
+
 export type ApiErrorCode =
   | 'VALIDATION_ERROR'
   | 'AUTHENTICATION_REQUIRED'

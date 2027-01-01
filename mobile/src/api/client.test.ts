@@ -6,6 +6,7 @@ import {
   type InternalAxiosRequestConfig,
 } from 'axios';
 import * as SecureStore from 'expo-secure-store';
+import { getCachedUser, setCachedUser } from '../auth/session-user';
 import {
   ApiError,
   ERROR_MESSAGES,
@@ -228,10 +229,12 @@ beforeEach(() => {
   deleteItemAsyncMock.mockImplementation(async (key) => {
     memoryStore.delete(key);
   });
+  setCachedUser(null);
   onSessionExpired(null);
 });
 
 afterEach(() => {
+  setCachedUser(null);
   onSessionExpired(null);
   apiClient.defaults.adapter = originalAdapter;
   if (previousApiUrl === undefined) {
@@ -528,6 +531,39 @@ describe('apiRequest', () => {
     expect(onExpired).toHaveBeenCalledTimes(1);
     expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
     expect(memoryStore.size).toBe(0);
+  });
+
+  it('clears the cached user when the session expires after a failed refresh', async () => {
+    seedTokens('expired-access', 'expired-refresh');
+    setCachedUser({
+      id: 'u-expired',
+      firstName: 'Wainer',
+      lastName: 'Arroyo',
+      roles: ['OP'],
+    });
+    const onExpired = jest.fn();
+    onSessionExpired(onExpired);
+    installMockAdapter((request) => {
+      if (request.url === '/api/v1/auth/refresh') {
+        return {
+          status: 401,
+          data: apiErrorEnvelope(401, 'AUTHENTICATION_REQUIRED', 'r-refresh'),
+        };
+      }
+      return {
+        status: 401,
+        data: apiErrorEnvelope(401, 'AUTHENTICATION_REQUIRED', 'r-original'),
+      };
+    });
+
+    const error = await captureError(apiRequest('/routes'));
+
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe('AUTHENTICATION_REQUIRED');
+    expect(onExpired).toHaveBeenCalledTimes(1);
+    expect(deleteItemAsyncMock).toHaveBeenCalledWith(STORAGE_KEY);
+    expect(memoryStore.size).toBe(0);
+    expect(getCachedUser()).toBeNull();
   });
 
   it('clears tokens and notifies session expiry when the refresh fails with a network error', async () => {
